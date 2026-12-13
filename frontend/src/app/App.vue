@@ -60,7 +60,7 @@
     </div>
 
     <div class="app-body">
-      <AppSidebar :open="sidebarOpen" />
+      <AppSidebar v-model:open="sidebarOpen" />
       <main class="main">
         <!-- A short fade between screens. No key on the page: a change of
              params alone (another analysis, another document) keeps reusing
@@ -103,7 +103,7 @@ const { t } = useI18n()
 const route = useRoute()
 const isDev = import.meta.env.DEV
 
-const sidebarOpen = ref(true)
+const sidebarOpen = ref(typeof window !== 'undefined' ? window.innerWidth > 768 : true)
 const disclaimerEnabled = useFeatureFlag('disclaimer')
 const disclaimerDismissed = ref(false)
 const showDisclaimer = computed(() => disclaimerEnabled.value && !disclaimerDismissed.value)
@@ -415,6 +415,7 @@ body {
 }
 
 .app-body {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
