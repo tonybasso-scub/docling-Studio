@@ -1294,3 +1294,27 @@ def test_projection_reads_its_editor_model():
     )
 
     assert projection.read_editor_model() == {"elements": [{"id": "e1"}]}
+
+
+@pytest.mark.asyncio
+async def test_a_save_returns_the_history_it_appended_to(edit_service):
+    service, edits, _ = edit_service
+    initial = await service.load_editor("doc-1")
+    text_id = next(element.id for element in initial.projection.elements if element.type == "text")
+    await service.save(
+        "doc-1", [EditCommand("replaceText", {"elementId": text_id, "text": "One"})], 0
+    )
+
+    saved = await service.save(
+        "doc-1", [EditCommand("replaceText", {"elementId": text_id, "text": "Two"})], 1
+    )
+    assert saved.history == tuple(await service.list_history_entries("doc-1"))
+    reverted = await service.set_command_active("doc-1", CommandActivation(1, False), 2)
+
+    assert [(entry.record.sequence, entry.active) for entry in saved.history] == [
+        (1, True),
+        (2, True),
+    ]
+    assert reverted.history == tuple(await service.list_history_entries("doc-1"))
+    assert [entry.active for entry in reverted.history] == [False, True, None]
+    assert len(await edits.list_commands("analysis-1")) == 3
