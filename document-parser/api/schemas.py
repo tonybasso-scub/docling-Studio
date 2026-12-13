@@ -171,6 +171,34 @@ class PageSizeResponse(_CamelModel):
     height: float
 
 
+class ConversionOptionsResponse(_CamelModel):
+    """The 10 effective conversion options an analysis ran with (#451)."""
+
+    do_ocr: bool
+    do_table_structure: bool
+    table_mode: str
+    do_code_enrichment: bool
+    do_formula_enrichment: bool
+    do_picture_classification: bool
+    do_picture_description: bool
+    generate_picture_images: bool
+    generate_page_images: bool
+    images_scale: float
+
+
+class AnalysisSetupResponse(_CamelModel):
+    """The content-addressed setup an analysis was made with (#451)."""
+
+    setup_hash: str
+    schema_version: int
+    conversion_options: ConversionOptionsResponse
+    batch_page_size: int
+    # "local", "remote_serve" or "json_import".
+    engine_kind: str
+    engine_version: str
+    output_format: str
+
+
 class AnalysisResponse(_CamelModel):
     id: str
     document_id: str = ""
@@ -190,6 +218,12 @@ class AnalysisResponse(_CamelModel):
     started_at: str | datetime | None = None
     completed_at: str | datetime | None = None
     created_at: str | datetime
+    # Provenance (#451): None on analyses made before it was recorded.
+    setup_hash: str | None = None
+    source_sha256: str | None = None
+    result_hash: str | None = None
+    # The setup behind `setup_hash`, given by the single-analysis read.
+    setup: AnalysisSetupResponse | None = None
 
 
 # Editor request bounds (08 MIN). Far above any real document, low enough that

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -10,9 +12,11 @@ from api import deps  # noqa: TC001
 from api.errors import to_http_error
 from api.schemas import (
     AnalysisResponse,
+    AnalysisSetupResponse,
     AnalysisSummaryResponse,
     ChunkBboxResponse,
     ChunkResponse,
+    ConversionOptionsResponse,
     CreateAnalysisRequest,
     ImportAnalysisRequest,
     RechunkRequest,
@@ -20,11 +24,27 @@ from api.schemas import (
 )
 from services.errors import ServiceError
 
+if TYPE_CHECKING:
+    from domain.value_objects import AnalysisSetup
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/analyses", tags=["analyses"])
 
 
-def _to_response(job) -> AnalysisResponse:
+def _setup_response(setup: AnalysisSetup) -> AnalysisSetupResponse:
+    return AnalysisSetupResponse(
+        setup_hash=setup.setup_hash,
+        schema_version=setup.schema_version,
+        conversion_options=ConversionOptionsResponse(**asdict(setup.conversion_options)),
+        batch_page_size=setup.batch_page_size,
+        engine_kind=setup.engine_kind.value,
+        engine_version=setup.engine_version,
+        output_format=setup.output_format,
+    )
+
+
+def _to_response(job, setup: AnalysisSetup | None = None) -> AnalysisResponse:
+    resolved_setup = setup if setup is not None else getattr(job, "setup", None)
     return AnalysisResponse(
         id=job.id,
         document_id=job.document_id,
@@ -35,13 +55,17 @@ def _to_response(job) -> AnalysisResponse:
         pages_json=job.pages_json,
         chunks_json=job.chunks_json,
         confidence_json=job.confidence_json,
-        has_document_json=job.document_json is not None,
+        has_document_json=job.has_document_json or job.document_json is not None,
         error_message=job.error_message,
         progress_current=job.progress_current,
         progress_total=job.progress_total,
         started_at=str(job.started_at) if job.started_at else None,
         completed_at=str(job.completed_at) if job.completed_at else None,
         created_at=str(job.created_at),
+        setup_hash=job.setup_hash,
+        source_sha256=job.source_sha256,
+        result_hash=job.result_hash,
+        setup=_setup_response(resolved_setup) if resolved_setup is not None else None,
     )
 
 
@@ -148,7 +172,31 @@ async def get_analysis(analysis_id: str, service: deps.AnalysisServiceDep) -> An
     job = await service.find_by_id(analysis_id)
     if not job:
         raise HTTPException(status_code=404, detail="Analysis not found")
-    return _to_response(job)
+    setup = await service.find_setup(job.setup_hash) if job.setup_hash else None
+    return _to_response(job, setup)
+
+
+@router.post("/{analysis_id}/reproduce", response_model=AnalysisResponse)
+async def reproduce_analysis(
+    analysis_id: str, service: deps.AnalysisServiceDep
+) -> AnalysisResponse:
+    """Start a new analysis of the same document with the same setup (#451).
+
+    404 when the analysis does not exist or recorded no setup; 409 when it
+    was imported rather than converted.
+    """
+    try:
+        job = await service.reproduce(analysis_id)
+    except ServiceError as exc:
+        raise to_http_error(exc) from exc
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    setup = (
+        job.setup
+        if job.setup is not None
+        else (await service.find_setup(job.setup_hash) if job.setup_hash else None)
+    )
+    return _to_response(job, setup)
 
 
 @router.post("/{analysis_id}/rechunk", response_model=list[ChunkResponse])
